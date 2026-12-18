@@ -351,6 +351,39 @@ func seedToken(t *testing.T, fixture *testFixture, token storedToken) {
 	}
 }
 
+func TestAccessTokenRejectsRefreshResponseWithInsufficientScopes(t *testing.T) {
+	response := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"access_token":"new-access-marker","token_type":"Bearer","expires_in":3600,"scope":"scope.one"}`)
+	}
+	fixture := newTestFixture(t, nil, response)
+	original := storedToken{
+		AccessToken: testAccessToken, RefreshToken: testRefreshToken, TokenType: "Bearer",
+		ExpiresAt: fixture.now.Unix() - 1, Scopes: []string{"scope.one", "scope.two"},
+	}
+	seedToken(t, fixture, original)
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/oauth/access-token", strings.NewReader(`{"force_refresh":true}`))
+	fixture.broker.InternalHandler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadGateway)
+	}
+	if strings.Contains(recorder.Body.String(), testAccessToken) || strings.Contains(recorder.Body.String(), "new-access-marker") {
+		t.Fatal("rejected refresh response exposed an access token")
+	}
+	secret, err := fixture.client.CoreV1().Secrets("example").Get(t.Context(), "state", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored storedToken
+	if err := json.Unmarshal(secret.Data[tokenKey], &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.AccessToken != original.AccessToken || stored.RefreshToken != original.RefreshToken || stored.TokenType != original.TokenType || stored.ExpiresAt != original.ExpiresAt || !equalScopes(stored.Scopes, original.Scopes) {
+		t.Fatal("rejected refresh response changed the stored token")
+	}
+}
+
 func TestAccessTokenPersistsRotatedRefreshTokenAndDoesNotLogIt(t *testing.T) {
 	response := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
