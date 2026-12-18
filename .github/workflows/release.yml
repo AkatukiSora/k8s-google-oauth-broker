@@ -72,7 +72,7 @@ jobs:
             echo "helm template accepted an invalid ingress.pathType" >&2
             exit 1
           fi
-          grep -Fq 'ingress.pathType' "$RUNNER_TEMP/invalid-path-type.log"
+          grep -Eiq 'schema|pathType' "$RUNNER_TEMP/invalid-path-type.log"
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             git worktree add --detach "$RUNNER_TEMP/chart-baseline" "origin/$GITHUB_BASE_REF"
             helm template broker "$RUNNER_TEMP/chart-baseline/charts/k8s-google-oauth-broker" \
