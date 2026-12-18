@@ -11,7 +11,19 @@ A generic Helm chart for running the [Google OAuth token broker](https://github.
 - An ingress controller and TLS Secret if public OAuth callback ingress is enabled
 - A CNI that enforces Kubernetes NetworkPolicy, or Cilium when using the Cilium policy mode
 
-The chart deploys `ghcr.io/akatukisora/k8s-google-oauth-broker`; select a tag or digest only after the corresponding image has been published. This chart does not publish images.
+The repository release workflow publishes the multi-architecture image and this chart to GitHub Container Registry for version tags. A successful tag workflow is required before either artifact should be treated as available.
+
+## Versioned releases
+
+Releases are started by pushing a SemVer tag on a commit already present on `master`, such as `v1.2.3` or the initial `v0.1.0`. A prerelease may use a suffix such as `v1.2.3-rc.1`; optional SemVer build metadata is retained in the chart version and `appVersion`. Docker image tags replace `+` in build metadata with `_`, matching Helm's OCI tag convention.
+
+After the tag is pushed, GitHub Actions runs the Go, Helm, schema, secret, and multi-architecture build checks. Pull requests and branch pushes never publish packages. Only the version-tag release job can write to GitHub Packages, and it publishes after the release commit is confirmed to be on `master`.
+
+For a stable tag such as `v1.2.3`, the image is published with `v1`, `v1.2`, `v1.2.3`, and `latest` tags. A prerelease such as `v1.2.3-rc.1` receives only that exact image tag. Major version zero is retained: `v0.1.0` also updates `v0` and `v0.1`.
+
+The chart version and `appVersion` omit the leading `v`. The release job builds and publishes the image for `linux/amd64` and `linux/arm64`, then inserts the resulting multi-architecture image digest into a temporary chart copy before packaging and publishing it as `oci://ghcr.io/akatukisora/charts/k8s-google-oauth-broker`. The source chart keeps its local development version and an empty image digest.
+
+To publish a release, merge the reviewed release commit to `master`, create and push its `v*` tag, then verify that the release workflow completed successfully and that both the image and OCI chart are available before using them. Do not publish either artifact manually or assume that a tag alone proves publication succeeded.
 
 ## Configure the Google Web client
 
@@ -288,7 +300,7 @@ done
 
 kubeconform -summary -strict -ignore-missing-schemas \
   -schema-location default \
-  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
   /tmp/oauth-broker-existing-secret-values.yaml \
   /tmp/oauth-broker-direct-values.yaml \
   /tmp/oauth-broker-cilium-values.yaml
