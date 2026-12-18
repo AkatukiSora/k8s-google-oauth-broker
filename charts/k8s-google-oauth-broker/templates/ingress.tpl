@@ -19,7 +19,7 @@ spec:
       http:
         paths:
           - path: /oauth/callback
-            pathType: Exact
+            pathType: {{ $.Values.ingress.pathType }}
             backend:
               service:
                 name: {{ include "k8s-google-oauth-broker.fullname" $ }}-callback

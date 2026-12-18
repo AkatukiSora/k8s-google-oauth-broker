@@ -134,11 +134,12 @@
     "scopes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
     "ingress": {
       "type": "object",
-      "required": ["enabled", "className", "annotations", "hosts", "tls"],
+      "required": ["enabled", "className", "annotations", "pathType", "hosts", "tls"],
       "properties": {
         "enabled": { "type": "boolean" },
         "className": { "type": "string" },
         "annotations": { "type": "object", "additionalProperties": { "type": "string" } },
+        "pathType": { "type": "string", "enum": ["Exact", "Prefix", "ImplementationSpecific"] },
         "hosts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "tls": {
           "type": "array",

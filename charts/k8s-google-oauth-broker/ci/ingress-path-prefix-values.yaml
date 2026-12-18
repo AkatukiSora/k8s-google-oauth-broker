@@ -1,0 +1,3 @@
+# Merge with existing-secret-values.yaml to test the Ingress pathType override.
+ingress:
+  pathType: Prefix
