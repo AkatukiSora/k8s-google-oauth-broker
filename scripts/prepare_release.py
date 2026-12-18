@@ -15,7 +15,6 @@ IMAGE = "ghcr.io/akatukisora/k8s-google-oauth-broker"
 SEMVER_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 SEMVER_BUILD_IDENTIFIER = r"[0-9A-Za-z-]+"
 LABEL_VALUE = re.compile(r"^(?:[A-Za-z0-9](?:[-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?)?$")
-APP_VERSION_LABEL = re.compile(r"(?m)^[ \t]*app\.kubernetes\.io/version:[ \t]*(?P<value>.*)$")
 RELEASE_TAG = re.compile(
     rf"^v(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\."
     rf"(?P<patch>0|[1-9][0-9]*)(?:-(?P<prerelease>{SEMVER_IDENTIFIER}"
@@ -134,17 +133,59 @@ def verify_package(package: Path, tag: str, digest: str) -> None:
 def verify_rendered_labels(manifest: Path, tag: str) -> int:
     version = str(release_metadata(tag)["version"])
     expected = version.replace("+", "_")[:63].rstrip("-._")
-    matches = list(APP_VERSION_LABEL.finditer(manifest.read_text(encoding="utf-8")))
-    labels = []
-    for match in matches:
-        value = match["value"].strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        labels.append(value)
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    labels: list[tuple[str, str | None]] = []
+
+    for metadata_index, line in enumerate(lines):
+        metadata = re.fullmatch(r"(?P<indent> *)metadata:[ \t]*(?:#.*)?", line)
+        if metadata is None:
+            continue
+        metadata_indent = len(metadata["indent"])
+        for labels_index in range(metadata_index + 1, len(lines)):
+            line = lines[labels_index]
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent <= metadata_indent:
+                break
+            if indent != metadata_indent + 2 or re.fullmatch(r" *labels:[ \t]*(?:#.*)?", line) is None:
+                continue
+
+            for label_index in range(labels_index + 1, len(lines)):
+                line = lines[label_index]
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                indent = len(line) - len(line.lstrip(" "))
+                if indent <= metadata_indent + 2:
+                    break
+                if indent != metadata_indent + 4:
+                    continue
+                entry = re.fullmatch(r" +(?P<key>[^:#][^:]*):[ \t]*(?P<value>.*)", line)
+                if entry is None:
+                    labels.append(("", None))
+                    continue
+                key = entry["key"].strip()
+                value = entry["value"].strip()
+                if value.startswith('"'):
+                    try:
+                        decoded = json.loads(value)
+                    except json.JSONDecodeError:
+                        decoded = None
+                    value = decoded if isinstance(decoded, str) else None
+                elif value.startswith("'") and value.endswith("'"):
+                    value = value[1:-1].replace("''", "'")
+                else:
+                    value = re.sub(r"[ \t]+#.*$", "", value).strip()
+                labels.append((key, value))
+            break
+
     if not labels or any(
-        value != expected or len(value) > 63 or LABEL_VALUE.fullmatch(value) is None
-        for value in labels
+        not isinstance(value, str) or len(value) > 63 or LABEL_VALUE.fullmatch(value) is None
+        for _, value in labels
     ):
+        raise ValueError("rendered metadata.labels contain invalid values")
+    app_versions = [value for key, value in labels if key == "app.kubernetes.io/version"]
+    if not app_versions or any(value != expected for value in app_versions):
         raise ValueError("rendered app.kubernetes.io/version labels are invalid")
     return len(labels)
 
@@ -184,7 +225,7 @@ def main() -> None:
         verify_package(args.package, args.tag, args.digest)
     else:
         count = verify_rendered_labels(args.manifest, args.tag)
-        print(f"validated {count} rendered app.kubernetes.io/version labels")
+        print(f"validated {count} rendered metadata label values")
 
 
 if __name__ == "__main__":

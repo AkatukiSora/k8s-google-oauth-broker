@@ -59,29 +59,37 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             "$RUNNER_TEMP/rendered"/*.yaml
 
-      - name: Verify release metadata and packaged digest flow
+      - name: Verify release metadata, digest, and rendered labels
         run: |
           python3 -m unittest discover -s scripts -p 'test_*.py' -v
           test_digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
           mkdir -p "$RUNNER_TEMP/package-smoke"
-          python3 scripts/prepare_release.py prepare-chart \
-            --source charts/k8s-google-oauth-broker \
-            --destination "$RUNNER_TEMP/package-smoke/chart" \
-            --tag v1.2.3+build.1 \
-            --digest "$test_digest"
-          helm package "$RUNNER_TEMP/package-smoke/chart" \
-            --destination "$RUNNER_TEMP/package-smoke"
-          python3 scripts/prepare_release.py verify-package \
-            --package "$RUNNER_TEMP/package-smoke/k8s-google-oauth-broker-1.2.3+build.1.tgz" \
-            --tag v1.2.3+build.1 \
-            --digest "$test_digest"
-          helm template broker "$RUNNER_TEMP/package-smoke/k8s-google-oauth-broker-1.2.3+build.1.tgz" \
-            --namespace oauth-broker-example \
-            -f charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml \
-            > "$RUNNER_TEMP/package-smoke/rendered.yaml"
-          python3 scripts/prepare_release.py verify-rendered-labels \
-            --manifest "$RUNNER_TEMP/package-smoke/rendered.yaml" \
-            --tag v1.2.3+build.1
+          for tag in \
+            'v1.2.3+build.1' \
+            'v1.2.3+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.1' \
+            'v1.2.3-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa+build.1'; do
+            smoke_name=$(printf '%s' "$tag" | tr -c 'A-Za-z0-9' '-')
+            smoke_dir="$RUNNER_TEMP/package-smoke/$smoke_name"
+            mkdir -p "$smoke_dir"
+            python3 scripts/prepare_release.py prepare-chart \
+              --source charts/k8s-google-oauth-broker \
+              --destination "$smoke_dir/chart" \
+              --tag "$tag" \
+              --digest "$test_digest"
+            helm package "$smoke_dir/chart" --destination "$smoke_dir"
+            package="$smoke_dir/k8s-google-oauth-broker-${tag#v}.tgz"
+            python3 scripts/prepare_release.py verify-package \
+              --package "$package" \
+              --tag "$tag" \
+              --digest "$test_digest"
+            helm template broker "$package" \
+              --namespace oauth-broker-example \
+              -f charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml \
+              > "$smoke_dir/rendered.yaml"
+            python3 scripts/prepare_release.py verify-rendered-labels \
+              --manifest "$smoke_dir/rendered.yaml" \
+              --tag "$tag"
+          done
 
       - name: Scan Git history for secrets
         run: gitleaks git --redact --no-banner

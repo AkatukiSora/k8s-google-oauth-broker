@@ -184,7 +184,38 @@ metadata:
             "v1.2.3+build.1",
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("rendered app.kubernetes.io/version labels are invalid", result.stderr)
+        self.assertIn("rendered metadata.labels contain invalid values", result.stderr)
+
+    def test_rejects_invalid_metadata_label_values(self):
+        result = self.run_verifier(
+            '''apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    helm.sh/chart: "k8s-google-oauth-broker-1.2.3_build.1."
+    app.kubernetes.io/version: "1.2.3_build.1"
+''',
+            "v1.2.3+build.1",
+        )
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_rejects_invalid_pod_template_label_values(self):
+        result = self.run_verifier(
+            '''apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/version: "1.2.3_build.1"
+spec:
+  template:
+    metadata:
+      labels:
+        rollout.example: "invalid_"
+        app.kubernetes.io/version: "1.2.3_build.1"
+''',
+            "v1.2.3+build.1",
+        )
+        self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":
