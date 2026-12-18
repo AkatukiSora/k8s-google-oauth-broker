@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -210,7 +211,7 @@ func (b *Broker) start(w http.ResponseWriter, r *http.Request) {
 		RedirectURI      string   `json:"redirect_uri"`
 		Scopes           []string `json:"scopes"`
 	}{
-		AuthorizationURL: b.oauth.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier)),
+		AuthorizationURL: b.oauth.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier), oauth2.ApprovalForce),
 		RedirectURI:      b.oauth.RedirectURL,
 		Scopes:           append([]string{}, b.scopes...),
 	})
@@ -273,8 +274,34 @@ func (b *Broker) accessToken(w http.ResponseWriter, r *http.Request) {
 	if request.ForceRefresh {
 		current.Expiry = time.Unix(1, 0)
 	}
-	token, err := b.oauth.TokenSource(r.Context(), current).Token()
-	if err != nil || token.AccessToken == "" {
+	httpClient := http.DefaultClient
+	if configured, ok := r.Context().Value(oauth2.HTTPClient).(*http.Client); ok && configured != nil {
+		httpClient = configured
+	}
+	client := *httpClient
+	baseTransport := client.Transport
+	if baseTransport == nil {
+		baseTransport = http.DefaultTransport
+	}
+	response := &tokenResponseCapture{}
+	client.Transport = tokenResponseTransport{base: baseTransport, response: response}
+	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, &client)
+	token, err := b.oauth.TokenSource(ctx, current).Token()
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		var retrieveErr *oauth2.RetrieveError
+		if response.statusCode >= 200 && response.statusCode < 300 && !errors.As(err, &retrieveErr) {
+			status = http.StatusBadGateway
+		}
+		writeError(w, status, "token_unavailable")
+		return
+	}
+	if response.statusCode >= 200 && response.statusCode < 300 &&
+		(token.AccessToken == "" || !token.Expiry.After(b.now()) || !strings.EqualFold(token.TokenType, "Bearer")) {
+		writeError(w, http.StatusBadGateway, "token_unavailable")
+		return
+	}
+	if token.AccessToken == "" {
 		writeError(w, http.StatusServiceUnavailable, "token_unavailable")
 		return
 	}
@@ -286,12 +313,18 @@ func (b *Broker) accessToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grantedScopes := stored.Scopes
-	if scopeValue, ok := token.Extra("scope").(string); ok && scopeValue != "" {
-		if !containsScopes(b.scopes, scopeValue) {
+	scopeValue := token.Extra("scope")
+	if response.scopePresent || scopeValue != nil {
+		responseScopes, ok := scopeValue.(string)
+		if !ok || responseScopes == "" {
+			writeError(w, http.StatusBadGateway, "token_unavailable")
+			return
+		}
+		if !containsScopes(b.scopes, responseScopes) {
 			writeError(w, http.StatusServiceUnavailable, "insufficient_scope")
 			return
 		}
-		grantedScopes = strings.Fields(scopeValue)
+		grantedScopes = strings.Fields(responseScopes)
 	}
 	updated := storedToken{
 		AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, TokenType: token.Type(),
@@ -311,6 +344,40 @@ func (b *Broker) accessToken(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt   int64    `json:"expires_at"`
 		Scopes      []string `json:"scopes"`
 	}{AccessToken: updated.AccessToken, TokenType: updated.TokenType, ExpiresAt: updated.ExpiresAt, Scopes: updated.Scopes})
+}
+
+type tokenResponseCapture struct {
+	statusCode   int
+	scopePresent bool
+}
+
+// OAuth2.Token.Extra cannot distinguish an omitted JSON field from null.
+type tokenResponseTransport struct {
+	base     http.RoundTripper
+	response *tokenResponseCapture
+}
+
+func (t tokenResponseTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request)
+	if err != nil || response == nil {
+		return response, err
+	}
+	t.response.statusCode = response.StatusCode
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return response, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		_ = response.Body.Close()
+		return nil, err
+	}
+	_ = response.Body.Close()
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) == nil {
+		_, t.response.scopePresent = fields["scope"]
+	}
+	return response, nil
 }
 
 func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +421,7 @@ func (b *Broker) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	responseScopes, ok := token.Extra("scope").(string)
-	if token.AccessToken == "" || token.RefreshToken == "" || token.Expiry.IsZero() || !ok || !containsScopes(b.scopes, responseScopes) {
+	if token.AccessToken == "" || token.RefreshToken == "" || !token.Expiry.After(b.now()) || !strings.EqualFold(token.TokenType, "Bearer") || !ok || !containsScopes(b.scopes, responseScopes) {
 		callbackPage(w, http.StatusBadGateway, "Authorization could not be completed.")
 		return
 	}
