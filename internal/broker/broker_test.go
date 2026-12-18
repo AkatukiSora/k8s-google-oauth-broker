@@ -301,8 +301,8 @@ func TestStartCreatesPKCEAuthorizationAndReplacesPendingState(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := authorization.Query()
-	if query.Get("state") == "" || query.Get("code_challenge") == "" || query.Get("code_challenge_method") != "S256" || query.Get("access_type") != "offline" {
-		t.Fatal("authorization URL lacks state, S256 PKCE, or offline access")
+	if query.Get("state") == "" || query.Get("code_challenge") == "" || query.Get("code_challenge_method") != "S256" || query.Get("access_type") != "offline" || query.Get("prompt") != "consent" {
+		t.Fatal("authorization URL lacks state, S256 PKCE, offline access, or consent prompt")
 	}
 	if query.Get("code_verifier") != "" || query.Get("client_secret") != "" || response.RedirectURI != "https://callback.example.test/oauth/callback" {
 		t.Fatal("authorization response contains verifier/client secret or wrong redirect URI")
@@ -411,5 +411,69 @@ func TestAccessTokenKeepsRefreshTokenWhenRefreshResponseOmitsIt(t *testing.T) {
 	}
 	if token.RefreshToken != testRefreshToken {
 		t.Fatal("refresh token was lost when Google omitted it from the response")
+	}
+	if !equalScopes(token.Scopes, []string{"scope.one", "scope.two"}) {
+		t.Fatal("granted scopes were lost when Google omitted them from the response")
+	}
+}
+
+func TestTokenEndpointsRejectMalformedSuccessfulResponsesWithoutChangingState(t *testing.T) {
+	responses := []struct {
+		name string
+		body string
+	}{
+		{name: "missing expiry", body: `{"access_token":"new-access-marker","token_type":"Bearer","refresh_token":"new-refresh-marker","scope":"scope.one scope.two"}`},
+		{name: "expired token", body: `{"access_token":"new-access-marker","token_type":"Bearer","expires_in":-1,"refresh_token":"new-refresh-marker","scope":"scope.one scope.two"}`},
+		{name: "non-bearer token", body: `{"access_token":"new-access-marker","token_type":"MAC","expires_in":3600,"refresh_token":"new-refresh-marker","scope":"scope.one scope.two"}`},
+		{name: "empty scope", body: `{"access_token":"new-access-marker","token_type":"Bearer","expires_in":3600,"refresh_token":"new-refresh-marker","scope":""}`},
+		{name: "non-string scope", body: `{"access_token":"new-access-marker","token_type":"Bearer","expires_in":3600,"refresh_token":"new-refresh-marker","scope":7}`},
+		{name: "null scope", body: `{"access_token":"new-access-marker","token_type":"Bearer","expires_in":3600,"refresh_token":"new-refresh-marker","scope":null}`},
+	}
+	for _, response := range responses {
+		for _, mode := range []string{"callback", "refresh"} {
+			t.Run(response.name+"/"+mode, func(t *testing.T) {
+				fixture := newTestFixture(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprint(w, response.body)
+				})
+				seedToken(t, fixture, storedToken{
+					AccessToken: testAccessToken, RefreshToken: testRefreshToken, TokenType: "Bearer",
+					ExpiresAt: fixture.now.Unix() - 1, Scopes: []string{"scope.one", "scope.two"},
+				})
+				secret, err := fixture.client.CoreV1().Secrets("example").Get(t.Context(), "state", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				secret.Data[pendingKey] = encodeTestJSON(t, pendingAuthorization{
+					State: testState, Verifier: testVerifier, CreatedAt: fixture.now.Unix(),
+				})
+				if _, err := fixture.client.CoreV1().Secrets("example").Update(t.Context(), secret, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				before, err := fixture.client.CoreV1().Secrets("example").Get(t.Context(), "state", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				recorder := httptest.NewRecorder()
+				if mode == "callback" {
+					fixture.broker.PublicHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet,
+						"/oauth/callback?code="+testCode+"&state="+testState+"&scope=scope.one+scope.two", nil))
+				} else {
+					fixture.broker.InternalHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
+						"/oauth/access-token", strings.NewReader(`{}`)))
+				}
+				if recorder.Code != http.StatusBadGateway || strings.Contains(recorder.Body.String(), "new-access-marker") {
+					t.Fatalf("%s response status=%d or exposed token: %s", mode, recorder.Code, recorder.Body.String())
+				}
+				after, err := fixture.client.CoreV1().Secrets("example").Get(t.Context(), "state", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(before.Data[tokenKey], after.Data[tokenKey]) || !bytes.Equal(before.Data[pendingKey], after.Data[pendingKey]) {
+					t.Fatalf("%s malformed response changed stored token or pending authorization", mode)
+				}
+			})
+		}
 	}
 }
