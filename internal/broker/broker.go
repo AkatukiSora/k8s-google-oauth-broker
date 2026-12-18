@@ -321,7 +321,7 @@ func (b *Broker) accessToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !containsScopes(b.scopes, responseScopes) {
-			writeError(w, http.StatusServiceUnavailable, "insufficient_scope")
+			writeError(w, http.StatusBadGateway, "insufficient_scope")
 			return
 		}
 		grantedScopes = strings.Fields(responseScopes)
