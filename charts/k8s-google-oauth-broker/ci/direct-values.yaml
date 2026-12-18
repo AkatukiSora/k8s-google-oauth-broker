@@ -1,0 +1,41 @@
+googleOAuth:
+  clientId: fictional-client-id
+  clientSecret: fictional-client-secret
+  existingSecret:
+    name: ""
+    clientIdKey: clientId
+    clientSecretKey: clientSecret
+
+tokenSecret:
+  name: broker-state-example
+
+redirectURI: https://oauth.example.test/oauth/callback
+scopes:
+  - https://www.googleapis.com/auth/calendar.readonly
+  - https://www.googleapis.com/auth/gmail.readonly
+
+networkPolicy:
+  enabled: true
+  internal:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: client-example
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: client-example
+  callback:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: callback-example
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: callback-example
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
+  apiServerCIDRs:
+    - 192.0.2.10/32
