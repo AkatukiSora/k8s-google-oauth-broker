@@ -75,6 +75,13 @@ jobs:
             --package "$RUNNER_TEMP/package-smoke/k8s-google-oauth-broker-1.2.3+build.1.tgz" \
             --tag v1.2.3+build.1 \
             --digest "$test_digest"
+          helm template broker "$RUNNER_TEMP/package-smoke/k8s-google-oauth-broker-1.2.3+build.1.tgz" \
+            --namespace oauth-broker-example \
+            -f charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml \
+            > "$RUNNER_TEMP/package-smoke/rendered.yaml"
+          python3 scripts/prepare_release.py verify-rendered-labels \
+            --manifest "$RUNNER_TEMP/package-smoke/rendered.yaml" \
+            --tag v1.2.3+build.1
 
       - name: Scan Git history for secrets
         run: gitleaks git --redact --no-banner

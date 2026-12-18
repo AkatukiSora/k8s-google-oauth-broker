@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -120,6 +122,69 @@ class ReleaseMetadataTests(unittest.TestCase):
             with tarfile.open(package, mode="w:gz") as archive:
                 archive.add(chart_copy, arcname="k8s-google-oauth-broker")
             verify_package(package, "v1.2.3-rc.1+build.1", TEST_DIGEST)
+
+
+class RenderedLabelTests(unittest.TestCase):
+    def run_verifier(self, manifest: str, tag: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            rendered = Path(temporary_directory) / "rendered.yaml"
+            rendered.write_text(manifest, encoding="utf-8")
+            return subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve().with_name("prepare_release.py")),
+                    "verify-rendered-labels",
+                    "--manifest",
+                    str(rendered),
+                    "--tag",
+                    tag,
+                ],
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+
+    def test_verifies_normalized_build_and_truncated_version_labels(self):
+        for tag in ("v1.2.3+build.1", "v1.2.3+" + "a" * 70):
+            version = tag[1:]
+            label = version.replace("+", "_")[:63].rstrip("-._")
+            with self.subTest(tag=tag):
+                result = self.run_verifier(
+                    f'''apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/version: "{label}"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/version: "{label}"
+''',
+                    tag,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("validated 2", result.stdout)
+
+    def test_rejects_an_invalid_version_label_in_any_resource(self):
+        result = self.run_verifier(
+            '''apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/version: "1.2.3_build.1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/version: "1.2.3+build.1"
+''',
+            "v1.2.3+build.1",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rendered app.kubernetes.io/version labels are invalid", result.stderr)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,8 @@ from pathlib import Path
 IMAGE = "ghcr.io/akatukisora/k8s-google-oauth-broker"
 SEMVER_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 SEMVER_BUILD_IDENTIFIER = r"[0-9A-Za-z-]+"
+LABEL_VALUE = re.compile(r"^(?:[A-Za-z0-9](?:[-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?)?$")
+APP_VERSION_LABEL = re.compile(r"(?m)^[ \t]*app\.kubernetes\.io/version:[ \t]*(?P<value>.*)$")
 RELEASE_TAG = re.compile(
     rf"^v(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\."
     rf"(?P<patch>0|[1-9][0-9]*)(?:-(?P<prerelease>{SEMVER_IDENTIFIER}"
@@ -129,6 +131,24 @@ def verify_package(package: Path, tag: str, digest: str) -> None:
         raise ValueError("packaged chart version, image tag, or image digest does not match release")
 
 
+def verify_rendered_labels(manifest: Path, tag: str) -> int:
+    version = str(release_metadata(tag)["version"])
+    expected = version.replace("+", "_")[:63].rstrip("-._")
+    matches = list(APP_VERSION_LABEL.finditer(manifest.read_text(encoding="utf-8")))
+    labels = []
+    for match in matches:
+        value = match["value"].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        labels.append(value)
+    if not labels or any(
+        value != expected or len(value) > 63 or LABEL_VALUE.fullmatch(value) is None
+        for value in labels
+    ):
+        raise ValueError("rendered app.kubernetes.io/version labels are invalid")
+    return len(labels)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -147,6 +167,10 @@ def main() -> None:
     verify_parser.add_argument("--tag", required=True)
     verify_parser.add_argument("--digest", required=True)
 
+    labels_parser = commands.add_parser("verify-rendered-labels")
+    labels_parser.add_argument("--manifest", type=Path, required=True)
+    labels_parser.add_argument("--tag", required=True)
+
     args = parser.parse_args()
     if args.command == "metadata":
         metadata = release_metadata(args.tag)
@@ -156,8 +180,11 @@ def main() -> None:
         print("IMAGE_TAGS")
     elif args.command == "prepare-chart":
         prepare_chart(args.source, args.destination, args.tag, args.digest)
-    else:
+    elif args.command == "verify-package":
         verify_package(args.package, args.tag, args.digest)
+    else:
+        count = verify_rendered_labels(args.manifest, args.tag)
+        print(f"validated {count} rendered app.kubernetes.io/version labels")
 
 
 if __name__ == "__main__":
