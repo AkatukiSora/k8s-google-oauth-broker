@@ -1,0 +1,96 @@
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from prepare_release import prepare_chart, release_metadata, verify_package
+
+
+CHART = Path(__file__).resolve().parents[1] / "charts/k8s-google-oauth-broker"
+TEST_DIGEST = "sha256:" + "0" * 64
+IMAGE = "ghcr.io/akatukisora/k8s-google-oauth-broker"
+
+
+class ReleaseMetadataTests(unittest.TestCase):
+    def test_stable_release_includes_major_minor_patch_and_latest(self):
+        self.assertEqual(
+            release_metadata("v1.2.3"),
+            {
+                "version": "1.2.3",
+                "image_version_tag": "v1.2.3",
+                "image_tags": [
+                    f"{IMAGE}:v1",
+                    f"{IMAGE}:v1.2",
+                    f"{IMAGE}:v1.2.3",
+                    f"{IMAGE}:latest",
+                ],
+            },
+        )
+
+    def test_major_zero_remains_a_valid_tag(self):
+        self.assertEqual(
+            release_metadata("v0.1.0"),
+            {
+                "version": "0.1.0",
+                "image_version_tag": "v0.1.0",
+                "image_tags": [
+                    f"{IMAGE}:v0",
+                    f"{IMAGE}:v0.1",
+                    f"{IMAGE}:v0.1.0",
+                    f"{IMAGE}:latest",
+                ],
+            },
+        )
+
+    def test_prerelease_only_has_its_exact_image_tag(self):
+        self.assertEqual(
+            release_metadata("v1.2.3-rc.1"),
+            {
+                "version": "1.2.3-rc.1",
+                "image_version_tag": "v1.2.3-rc.1",
+                "image_tags": [f"{IMAGE}:v1.2.3-rc.1"],
+            },
+        )
+
+    def test_build_metadata_is_preserved_in_chart_version_and_normalized_for_image(self):
+        self.assertEqual(
+            release_metadata("v1.2.3+build.1"),
+            {
+                "version": "1.2.3+build.1",
+                "image_version_tag": "v1.2.3_build.1",
+                "image_tags": [
+                    f"{IMAGE}:v1",
+                    f"{IMAGE}:v1.2",
+                    f"{IMAGE}:v1.2.3_build.1",
+                    f"{IMAGE}:latest",
+                ],
+            },
+        )
+
+    def test_rejects_non_semver_release_tags(self):
+        for tag in ("latest", "v01.2.3", "v1.2", "v1.2.3+", "v1.2.3+build..1"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                release_metadata(tag)
+
+    def test_chart_copy_and_package_verification_keep_image_digest(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            chart_copy = temporary_path / "chart"
+            prepare_chart(CHART, chart_copy, "v1.2.3-rc.1+build.1", TEST_DIGEST)
+
+            chart_yaml = (chart_copy / "Chart.yaml").read_text(encoding="utf-8")
+            values_yaml = (chart_copy / "values.yaml").read_text(encoding="utf-8")
+            self.assertIn("version: 1.2.3-rc.1+build.1", chart_yaml)
+            self.assertIn('appVersion: "1.2.3-rc.1+build.1"', chart_yaml)
+            self.assertIn('  tag: "v1.2.3-rc.1_build.1"', values_yaml)
+            self.assertIn(f'  digest: "{TEST_DIGEST}"', values_yaml)
+            self.assertIn('  digest: ""', (CHART / "values.yaml").read_text(encoding="utf-8"))
+
+            package = temporary_path / "k8s-google-oauth-broker-1.2.3-rc.1+build.1.tgz"
+            with tarfile.open(package, mode="w:gz") as archive:
+                archive.add(chart_copy, arcname="k8s-google-oauth-broker")
+            verify_package(package, "v1.2.3-rc.1+build.1", TEST_DIGEST)
+
+
+if __name__ == "__main__":
+    unittest.main()
