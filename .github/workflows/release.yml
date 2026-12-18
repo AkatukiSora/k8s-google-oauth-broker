@@ -54,6 +54,35 @@ jobs:
               -f "charts/k8s-google-oauth-broker/ci/$values" \
               > "$RUNNER_TEMP/rendered/$values"
           done
+          helm lint charts/k8s-google-oauth-broker \
+            -f charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml \
+            -f charts/k8s-google-oauth-broker/ci/ingress-path-prefix-values.yaml
+          helm template broker charts/k8s-google-oauth-broker \
+            --namespace oauth-broker-example \
+            -f charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml \
+            -f charts/k8s-google-oauth-broker/ci/ingress-path-prefix-values.yaml \
+            > "$RUNNER_TEMP/rendered/ingress-path-prefix.yaml"
+          grep -Fq 'pathType: Exact' "$RUNNER_TEMP/rendered/existing-secret-values.yaml"
+          grep -Fq 'pathType: Prefix' "$RUNNER_TEMP/rendered/ingress-path-prefix.yaml"
+          if helm template broker charts/k8s-google-oauth-broker \
+            --namespace oauth-broker-example \
+            -f charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml \
+            --set-string ingress.pathType=NotAPath \
+            > /dev/null 2> "$RUNNER_TEMP/invalid-path-type.log"; then
+            echo "helm template accepted an invalid ingress.pathType" >&2
+            exit 1
+          fi
+          grep -Fq 'ingress.pathType' "$RUNNER_TEMP/invalid-path-type.log"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            git worktree add --detach "$RUNNER_TEMP/chart-baseline" "origin/$GITHUB_BASE_REF"
+            helm template broker "$RUNNER_TEMP/chart-baseline/charts/k8s-google-oauth-broker" \
+              --namespace oauth-broker-example \
+              -f "$RUNNER_TEMP/chart-baseline/charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml" \
+              > "$RUNNER_TEMP/chart-baseline.yaml"
+            sed '/^[[:space:]]*pathType:/d' "$RUNNER_TEMP/chart-baseline.yaml" > "$RUNNER_TEMP/chart-baseline-normalized.yaml"
+            sed '/^[[:space:]]*pathType:/d' "$RUNNER_TEMP/rendered/existing-secret-values.yaml" > "$RUNNER_TEMP/chart-current-normalized.yaml"
+            diff -u "$RUNNER_TEMP/chart-baseline-normalized.yaml" "$RUNNER_TEMP/chart-current-normalized.yaml"
+          fi
           kubeconform -summary -strict -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \

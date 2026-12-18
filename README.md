@@ -11,6 +11,8 @@ A generic Helm chart for running the [Google OAuth token broker](https://github.
 - An ingress controller and TLS Secret if public OAuth callback ingress is enabled
 - A CNI that enforces Kubernetes NetworkPolicy, or Cilium when using the Cilium policy mode
 
+The Ingress path type defaults to `Exact`; set `ingress.pathType` to `Prefix` or `ImplementationSpecific` only when your controller does not support `Exact`. The broker accepts only `GET /oauth/callback` and returns 404 for other paths.
+
 The repository release workflow publishes the multi-architecture image and this chart to GitHub Container Registry for version tags. A successful tag workflow is required before either artifact should be treated as available.
 
 ## Versioned releases
@@ -229,6 +231,7 @@ All values are defined in `charts/k8s-google-oauth-broker/values.yaml`; `values.
 | `ingress.enabled` | boolean / `false` | Create an Ingress for the callback only. |
 | `ingress.className` | string / `""` | Optional IngressClass name. |
 | `ingress.annotations` | string map / `{}` | Controller-specific annotations. |
+| `ingress.pathType` | enum / `Exact` | Path matching type. Use `Prefix` or `ImplementationSpecific` only if the controller does not support `Exact`. |
 | `ingress.hosts` | string array / `[]` | Hosts for the fixed `/oauth/callback` route. Required when enabled. |
 | `ingress.tls` | TLS array / `[]` | Kubernetes TLS host and Secret entries. |
 | `networkPolicy.enabled` | boolean / `true` | Enable the standard NetworkPolicy mode. Requires internal, callback, DNS selectors and API-server CIDRs. |

@@ -63,6 +63,8 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
+  # Use Prefix or ImplementationSpecific if the ingress controller does not support Exact.
+  pathType: Exact
   hosts: []
   tls: []
 
