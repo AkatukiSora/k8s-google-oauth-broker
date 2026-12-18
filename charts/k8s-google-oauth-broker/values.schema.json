@@ -1,0 +1,277 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["replicaCount", "strategy", "image", "resources", "podSecurityContext", "containerSecurityContext", "serviceAccount", "googleOAuth", "tokenSecret", "redirectURI", "scopes", "ingress", "networkPolicy", "cilium"],
+  "properties": {
+    "replicaCount": { "const": 1 },
+    "strategy": { "const": "Recreate" },
+    "nameOverride": { "type": "string", "maxLength": 63 },
+    "fullnameOverride": { "type": "string", "maxLength": 54 },
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag", "digest", "pullPolicy"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "minLength": 1 },
+        "digest": { "type": "string", "pattern": "^$|^sha256:[a-f0-9]{64}$" },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      },
+      "additionalProperties": false
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "requests": { "$ref": "#/definitions/resourceRequirements" },
+        "limits": { "$ref": "#/definitions/resourceRequirements" }
+      },
+      "additionalProperties": false
+    },
+    "podSecurityContext": {
+      "type": "object",
+      "required": ["runAsNonRoot", "runAsUser", "runAsGroup", "seccompProfile"],
+      "properties": {
+        "runAsNonRoot": { "const": true },
+        "runAsUser": { "type": "integer", "minimum": 1 },
+        "runAsGroup": { "type": "integer", "minimum": 1 },
+        "fsGroup": { "type": "integer", "minimum": 1 },
+        "fsGroupChangePolicy": { "type": "string", "enum": ["Always", "OnRootMismatch"] },
+        "seccompProfile": {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "RuntimeDefault" } },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "containerSecurityContext": {
+      "type": "object",
+      "required": ["allowPrivilegeEscalation", "readOnlyRootFilesystem", "runAsNonRoot", "capabilities"],
+      "properties": {
+        "allowPrivilegeEscalation": { "const": false },
+        "readOnlyRootFilesystem": { "const": true },
+        "runAsNonRoot": { "const": true },
+        "runAsUser": { "type": "integer", "minimum": 1 },
+        "privileged": { "const": false },
+        "capabilities": {
+          "type": "object",
+          "required": ["drop"],
+          "properties": {
+            "drop": { "type": "array", "contains": { "const": "ALL" }, "minItems": 1 },
+            "add": { "type": "array", "maxItems": 0, "items": { "type": "string" } }
+          },
+          "additionalProperties": true
+        },
+        "seccompProfile": {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "RuntimeDefault" } },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "serviceAccount": {
+      "type": "object",
+      "required": ["create", "name", "automountServiceAccountToken", "annotations"],
+      "properties": {
+        "create": { "const": true },
+        "name": { "type": "string", "maxLength": 63 },
+        "automountServiceAccountToken": { "const": true },
+        "annotations": { "type": "object", "additionalProperties": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "googleOAuth": {
+      "type": "object",
+      "required": ["clientId", "clientSecret", "existingSecret"],
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientSecret": { "type": "string" },
+        "existingSecret": {
+          "type": "object",
+          "required": ["name", "clientIdKey", "clientSecretKey"],
+          "properties": {
+            "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" },
+            "clientIdKey": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9._-]+$" },
+            "clientSecretKey": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9._-]+$" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["clientId", "clientSecret", "existingSecret"],
+          "properties": {
+            "clientId": { "minLength": 1 },
+            "clientSecret": { "minLength": 1 },
+            "existingSecret": { "properties": { "name": { "maxLength": 0 } } }
+          }
+        },
+        {
+          "required": ["clientId", "clientSecret", "existingSecret"],
+          "properties": {
+            "clientId": { "maxLength": 0 },
+            "clientSecret": { "maxLength": 0 },
+            "existingSecret": {
+              "required": ["name"],
+              "properties": { "name": { "minLength": 1 } }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "tokenSecret": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" }
+      },
+      "additionalProperties": false
+    },
+    "redirectURI": { "type": "string", "minLength": 1, "pattern": "^https://[^/@?#]+/oauth/callback$" },
+    "scopes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "ingress": {
+      "type": "object",
+      "required": ["enabled", "className", "annotations", "hosts", "tls"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object", "additionalProperties": { "type": "string" } },
+        "hosts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["hosts", "secretName"],
+            "properties": {
+              "hosts": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "secretName": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "enabled": { "const": true } } },
+          "then": { "properties": { "hosts": { "minItems": 1 } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "networkPolicy": {
+      "type": "object",
+      "required": ["enabled", "internal", "callback", "dns", "apiServerCIDRs"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "internal": { "$ref": "#/definitions/peerSelectors" },
+        "callback": { "$ref": "#/definitions/peerSelectors" },
+        "dns": { "$ref": "#/definitions/peerSelectors" },
+        "apiServerCIDRs": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "additionalProperties": false
+    },
+    "cilium": {
+      "type": "object",
+      "required": ["enabled", "internal", "callback", "dns"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "internal": { "$ref": "#/definitions/peerSelectors" },
+        "callback": { "$ref": "#/definitions/peerSelectors" },
+        "dns": { "$ref": "#/definitions/peerSelectors" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "properties": {
+          "networkPolicy": { "properties": { "enabled": { "const": true } } },
+          "cilium": { "properties": { "enabled": { "const": true } } }
+        },
+        "required": ["networkPolicy", "cilium"]
+      }
+    },
+    {
+      "if": { "properties": { "networkPolicy": { "properties": { "enabled": { "const": true } } } } },
+      "then": {
+        "properties": {
+          "networkPolicy": {
+            "properties": {
+              "internal": { "$ref": "#/definitions/requiredPeerSelectors" },
+              "callback": { "$ref": "#/definitions/requiredPeerSelectors" },
+              "dns": { "$ref": "#/definitions/requiredPeerSelectors" },
+              "apiServerCIDRs": { "minItems": 1 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cilium": { "properties": { "enabled": { "const": true } } }
+        }
+      },
+      "then": {
+        "properties": {
+          "cilium": {
+            "properties": {
+              "internal": { "$ref": "#/definitions/requiredPeerSelectors" },
+              "callback": { "$ref": "#/definitions/requiredPeerSelectors" },
+              "dns": { "$ref": "#/definitions/requiredPeerSelectors" }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "resourceRequirements": {
+      "type": "object",
+      "properties": {
+        "cpu": { "type": "string", "minLength": 1 },
+        "memory": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "selector": {
+      "type": "object",
+      "required": ["matchLabels"],
+      "properties": { "matchLabels": { "type": "object", "additionalProperties": { "type": "string" } } },
+      "additionalProperties": false
+    },
+    "peerSelectors": {
+      "type": "object",
+      "required": ["namespaceSelector", "podSelector"],
+      "properties": {
+        "namespaceSelector": { "$ref": "#/definitions/selector" },
+        "podSelector": { "$ref": "#/definitions/selector" }
+      },
+      "additionalProperties": false
+    },
+    "requiredPeerSelectors": {
+      "type": "object",
+      "required": ["namespaceSelector", "podSelector"],
+      "properties": {
+        "namespaceSelector": {
+          "type": "object",
+          "required": ["matchLabels"],
+          "properties": { "matchLabels": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } } },
+          "additionalProperties": false
+        },
+        "podSelector": {
+          "type": "object",
+          "required": ["matchLabels"],
+          "properties": { "matchLabels": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } } },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

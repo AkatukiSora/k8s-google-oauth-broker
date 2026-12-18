@@ -1,0 +1,110 @@
+replicaCount: 1
+strategy: Recreate
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/akatukisora/k8s-google-oauth-broker
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65532
+  capabilities:
+    drop:
+      - ALL
+
+serviceAccount:
+  create: true
+  name: ""
+  automountServiceAccountToken: true
+  annotations: {}
+
+googleOAuth:
+  # Direct credentials are stored in Helm release data and may be committed if
+  # this file is Git-managed. Prefer existingSecret for production deployments.
+  clientId: ""
+  clientSecret: ""
+  existingSecret:
+    name: ""
+    clientIdKey: clientId
+    clientSecretKey: clientSecret
+
+tokenSecret:
+  # Create this empty Opaque Secret outside the chart before installing.
+  name: ""
+
+redirectURI: https://oauth.example.test/oauth/callback
+scopes: []
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  tls: []
+
+# Standard Kubernetes NetworkPolicy is enabled by default. Fill the selectors
+# and API-server CIDRs; the schema rejects an enabled policy with empty selectors.
+# Standard policies cannot restrict destinations by FQDN.
+networkPolicy:
+  enabled: true
+  internal:
+    namespaceSelector:
+      matchLabels: {}
+    podSelector:
+      matchLabels: {}
+  callback:
+    namespaceSelector:
+      matchLabels: {}
+    podSelector:
+      matchLabels: {}
+  dns:
+    namespaceSelector:
+      matchLabels: {}
+    podSelector:
+      matchLabels: {}
+  apiServerCIDRs: []
+
+# CiliumNetworkPolicy. Enabling this disables the standard NetworkPolicy mode.
+cilium:
+  enabled: false
+  internal:
+    namespaceSelector:
+      matchLabels: {}
+    podSelector:
+      matchLabels: {}
+  callback:
+    namespaceSelector:
+      matchLabels: {}
+    podSelector:
+      matchLabels: {}
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns

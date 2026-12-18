@@ -1,0 +1,9 @@
+{{- if and (ne .Values.googleOAuth.clientId "") (ne .Values.googleOAuth.clientSecret "") }}
+WARNING: googleOAuth.clientId and googleOAuth.clientSecret were supplied directly.
+The generated client Secret is namespaced but the literal clientSecret is stored
+in Helm release data and may be present in Git-managed values. Prefer
+googleOAuth.existingSecret for production. No credential value is printed here.
+{{- end }}
+Create an empty Opaque runtime Secret named {{ .Values.tokenSecret.name | quote }}
+in {{ .Release.Namespace | quote }} before starting OAuth. This chart never
+creates, looks up, or manages the runtime token Secret.
