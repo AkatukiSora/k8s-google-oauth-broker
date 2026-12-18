@@ -86,6 +86,36 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertIn(f'  digest: "{TEST_DIGEST}"', values_yaml)
             self.assertIn('  digest: ""', (CHART / "values.yaml").read_text(encoding="utf-8"))
 
+            chart_copy.joinpath("Chart.yaml").write_text(
+                chart_yaml.replace(
+                    'appVersion: "1.2.3-rc.1+build.1"',
+                    "appVersion: 1.2.3-rc.1+build.1",
+                ),
+                encoding="utf-8",
+            )
+            chart_copy.joinpath("values.yaml").write_text(
+                values_yaml.replace(
+                    '  tag: "v1.2.3-rc.1_build.1"',
+                    "  tag: v1.2.3-rc.1_build.1",
+                ).replace(
+                    f'  digest: "{TEST_DIGEST}"',
+                    f"  digest: {TEST_DIGEST}",
+                ),
+                encoding="utf-8",
+            )
+            self.assertIn(
+                "appVersion: 1.2.3-rc.1+build.1",
+                chart_copy.joinpath("Chart.yaml").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "  tag: v1.2.3-rc.1_build.1",
+                chart_copy.joinpath("values.yaml").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                f"  digest: {TEST_DIGEST}",
+                chart_copy.joinpath("values.yaml").read_text(encoding="utf-8"),
+            )
+
             package = temporary_path / "k8s-google-oauth-broker-1.2.3-rc.1+build.1.tgz"
             with tarfile.open(package, mode="w:gz") as archive:
                 archive.add(chart_copy, arcname="k8s-google-oauth-broker")

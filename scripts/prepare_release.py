@@ -91,6 +91,13 @@ def prepare_chart(source: Path, destination: Path, tag: str, digest: str) -> Non
     )
 
 
+def _has_yaml_scalar(text: str, key: str, value: str, indent: int) -> bool:
+    scalar = re.escape(value)
+    prefix = re.escape(" " * indent + key)
+    pattern = re.compile(rf"(?m)^{prefix}:[ \t]*(?:{scalar}|\"{scalar}\"|'{scalar}')[ \t]*$")
+    return len(pattern.findall(text)) == 1
+
+
 def verify_package(package: Path, tag: str, digest: str) -> None:
     metadata = release_metadata(tag)
     version = str(metadata["version"])
@@ -113,12 +120,12 @@ def verify_package(package: Path, tag: str, digest: str) -> None:
         values_text = values.read().decode("utf-8")
 
     expected = (
-        (chart_text, f"version: {version}"),
-        (chart_text, f"appVersion: {json.dumps(version)}"),
-        (values_text, f"  tag: {json.dumps(image_version_tag)}"),
-        (values_text, f"  digest: {json.dumps(digest)}"),
+        (chart_text, "version", version, 0),
+        (chart_text, "appVersion", version, 0),
+        (values_text, "tag", image_version_tag, 2),
+        (values_text, "digest", digest, 2),
     )
-    if any(line not in text.splitlines() for text, line in expected):
+    if any(not _has_yaml_scalar(*field) for field in expected):
         raise ValueError("packaged chart version, image tag, or image digest does not match release")
 
 
