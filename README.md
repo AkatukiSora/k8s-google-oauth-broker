@@ -1,13 +1,12 @@
 # k8s-google-oauth-broker Helm chart
 
-A generic Helm chart for running the [Google OAuth token broker](https://github.com/AkatukiSora/k8s-google-oauth-broker) in Kubernetes. The broker keeps refresh tokens in a pre-created, mutable Kubernetes Secret and exposes the OAuth callback on a separate listener from its internal API.
+A generic Helm chart for running the [Google OAuth token broker](https://github.com/AkatukiSora/k8s-google-oauth-broker) in Kubernetes. The broker creates and validates its mutable runtime-state Secret at startup, records its Deployment as the owner, and exposes the OAuth callback on a separate listener from its internal API.
 
 ## Requirements
 
 - Kubernetes 1.19 or later for `networking.k8s.io/v1` Ingress support
 - Helm 3.12 or later
 - A Google OAuth 2.0 client of type **Web application**
-- An empty Opaque Secret created outside this chart for broker runtime state
 - An ingress controller and TLS Secret if public OAuth callback ingress is enabled
 - A CNI that enforces Kubernetes NetworkPolicy, or Cilium when using the Cilium policy mode
 
@@ -36,26 +35,22 @@ To publish a release, merge the reviewed release commit to `master`, create and 
 
 The client ID and secret are mounted read-only as files. They are never passed as environment variable values. The mutable OAuth tokens are held separately in `tokenSecret.name`.
 
-## Prepare the runtime token Secret
+## Runtime state Secret
 
-Create an empty Opaque Secret before installing the chart. For example, manage this manifest in the infrastructure layer (replace the example namespace and name with your own values):
+The chart does not render the runtime state Secret. Before serving HTTP traffic, the broker reads the Deployment named by `BROKER_DEPLOYMENT_NAME` in its Pod namespace. If `tokenSecret.name` is absent, the broker creates an empty Opaque Secret owned by that Deployment's UID. The Secret has no Argo CD tracking metadata and is not a Helm resource.
 
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: broker-state-example
-  namespace: oauth-broker-example
-type: Opaque
-stringData: {}
-```
+An existing state Secret is accepted only when it is mutable, Opaque, not being deleted, has exactly one matching Deployment owner reference, and has no Argo CD tracking ID, installation ID, or `app.kubernetes.io/instance` label. The broker does not adopt or rewrite an existing Secret. Upgrades from versions that used an externally created Secret therefore require an operator to verify and set the owner reference and remove tracking metadata without changing `data` before starting the new version. A mismatch stops startup rather than risking another Deployment's or Argo CD's state.
 
-Set `tokenSecret.name` to the exact Secret name. The chart never creates, looks up, or changes this Secret; it only grants the broker `get`, `update`, and `patch` on that named Secret. The application writes `token.json` and `pending.json` into it. An empty Secret is valid before the first OAuth authorization.
+Ordinary container restarts, Pod replacement, rollouts, and scaling the Deployment to zero and back preserve the Secret UID and its OAuth state. Keep the Deployment's name and namespace stable and update it in place; a replacement Deployment has a new UID and cannot use the old Secret until an operator resolves that ownership conflict. Do not use a delete-and-recreate or Force/Replace rollout for the Deployment. Deleting the Deployment with Kubernetes' normal cascading deletion also deletes the owned Secret through garbage collection; the next Deployment starts with empty state and Google authorization must be completed again. An orphaned Secret with no owner is not adopted automatically.
+
+The broker ServiceAccount can `get` and `update` only the named state Secret, `get` only the named Deployment, and `create` Secrets in the namespace. Kubernetes RBAC cannot restrict top-level `create` by `resourceNames`, so the `create` permission is namespace-wide. It does not grant access to other Secrets or permission to patch or delete Secrets.
+
+The broker stores `token.json` and `pending.json` in this Secret:
 
 - `token.json` contains `access_token`, `refresh_token`, `token_type`, `expires_at` (Unix seconds), and `scopes`.
 - `pending.json` contains the short-lived authorization `state`, PKCE `code_verifier`, and `created_at` (Unix seconds).
 
-These are application-managed values. Do not commit, paste, or manually construct their contents.
+These values are application-managed. Do not commit, paste, or manually construct their contents. The runtime state Secret is distinct from the client credential Secret mounted read-only by the Deployment.
 
 ## Install
 
@@ -225,7 +220,7 @@ All values are defined in `charts/k8s-google-oauth-broker/values.yaml`; `values.
 | `googleOAuth.existingSecret.name` | string / empty | Existing client credential Secret name; mutually exclusive with direct values. |
 | `googleOAuth.existingSecret.clientIdKey` | string / `clientId` | Key containing the client ID. |
 | `googleOAuth.existingSecret.clientSecretKey` | string / `clientSecret` | Key containing the client secret. |
-| `tokenSecret.name` | string / required | Pre-created mutable runtime Secret name; never rendered by the chart. |
+| `tokenSecret.name` | string / required | Name of the runtime-state Secret created and validated by the broker; never rendered by the chart. |
 | `redirectURI` | HTTPS URL / example callback | Exact Google Web-client redirect URI ending in `/oauth/callback`. |
 | `scopes` | non-empty string array / `[]` | Required Google OAuth scopes. |
 | `ingress.enabled` | boolean / `false` | Create an Ingress for the callback only. |
@@ -246,47 +241,19 @@ All values are defined in `charts/k8s-google-oauth-broker/values.yaml`; `values.
 
 ## Argo CD and mutable Secret data
 
-The chart intentionally does not manage the runtime token Secret. If you manage an empty Secret declaratively, protect its data from reconciliation and pruning in the Argo CD Application that owns that Secret. Example Application fragment:
+The runtime state Secret is absent from Helm and Argo CD desired manifests. The broker creates it without Argo CD tracking metadata; Kubernetes `ownerReferences` identify the Deployment for garbage collection and do not make the Secret an Argo-managed desired resource. Argo CD may still display the Secret in a resource tree because it is a child of the tracked Deployment; visibility does not mean that Argo CD will render or directly prune it.
 
-```yaml
-spec:
-  ignoreDifferences:
-    - group: ""
-      kind: Secret
-      name: broker-state-example
-      namespace: oauth-broker-example
-      jsonPointers:
-        - /data
-  syncPolicy:
-    syncOptions:
-      - RespectIgnoreDifferences=true
-```
+Do not add the runtime state Secret to an Argo CD source or add a tracking label or tracking annotation to it. Argo CD sync therefore does not write its `data` or directly prune the Secret. Kubernetes garbage collection can still delete it when the owning Deployment is deleted, regardless of Argo CD `Prune=false` or `Delete=false` settings that used to apply to a declaratively managed Secret.
 
-Protect the Secret resource itself from pruning/deletion as appropriate for the owning Application:
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: broker-state-example
-  namespace: oauth-broker-example
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: Opaque
-stringData: {}
-```
-
-`RespectIgnoreDifferences=true` preserves ignored `/data` during sync of an existing Secret; initial creation still uses the declarative manifest. `helm.sh/resource-policy: keep` is not a substitute: it does not preserve runtime data across normal upgrades. Avoid Force/Replace sync for the mutable Secret. Validate the Argo behavior with the Argo CD version and ownership arrangement used by your cluster.
-
-Back up the mutable runtime token Secret because it contains OAuth refresh state. Do not add the fixed client credential Secret to that runtime-state backup set; source it from an external secret manager so it can be recreated separately.
+Back up the mutable runtime state Secret because it contains OAuth refresh state. Do not add the fixed client credential Secret to that runtime-state backup set; source it from an external secret manager so it can be recreated separately.
 
 ## Operational boundaries
 
 - The internal API has no application-level authentication. Restrict TCP/8792 to trusted client pods using one of the policy modes; do not expose the internal Service through an Ingress or LoadBalancer.
 - The public listener accepts only the OAuth callback endpoint. An Ingress must route only `/oauth/callback` to the callback Service.
-- The chart creates a dedicated ServiceAccount and a namespaced Role restricted to `tokenSecret.name`, with only `get`, `update`, and `patch`. The Role cannot create, list, watch, or delete Secrets and has no access to the client credential Secret.
+- The chart creates a dedicated ServiceAccount and namespaced Role. The broker can read and update only `tokenSecret.name`, create Secrets anywhere in the namespace, and read only the chart's Deployment; it cannot patch or delete Secrets or read the client credential Secret.
 - The broker uses one replica with `Recreate`; it is not designed for active-active operation.
-- The chart requires a pre-created runtime Secret and a published container image. It does not authorize Google consent, create TLS certificates, or provision an ingress controller.
+- The chart requires a configured runtime Secret name and a published container image. The broker creates the Secret at startup. The chart does not authorize Google consent, create TLS certificates, or provision an ingress controller.
 
 ## Validation
 
@@ -300,6 +267,11 @@ for values in existing-secret-values.yaml direct-values.yaml cilium-values.yaml;
     -f "charts/k8s-google-oauth-broker/ci/$values" \
     > "/tmp/oauth-broker-$values.yaml"
 done
+
+go run ./scripts/validate_chart_render.go --namespace oauth-broker-example \
+  /tmp/oauth-broker-existing-secret-values.yaml \
+  /tmp/oauth-broker-direct-values.yaml \
+  /tmp/oauth-broker-cilium-values.yaml
 
 kubeconform -summary -strict -ignore-missing-schemas \
   -schema-location default \

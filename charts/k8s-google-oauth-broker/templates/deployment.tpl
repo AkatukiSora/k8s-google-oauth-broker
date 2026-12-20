@@ -41,6 +41,8 @@ spec:
                   fieldPath: metadata.namespace
             - name: TOKEN_SECRET_NAME
               value: {{ .Values.tokenSecret.name | quote }}
+            - name: BROKER_DEPLOYMENT_NAME
+              value: {{ include "k8s-google-oauth-broker.fullname" . | quote }}
             - name: GOOGLE_OAUTH_CLIENT_ID_FILE
               value: /var/run/google-oauth/client-id
             - name: GOOGLE_OAUTH_CLIENT_SECRET_FILE

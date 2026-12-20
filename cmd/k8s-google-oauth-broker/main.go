@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -20,14 +21,15 @@ import (
 )
 
 type runtimeConfig struct {
-	namespace    string
-	secretName   string
-	clientID     string
-	clientSecret string
-	redirectURI  string
-	scopes       []string
-	internalAddr string
-	callbackAddr string
+	namespace      string
+	secretName     string
+	deploymentName string
+	clientID       string
+	clientSecret   string
+	redirectURI    string
+	scopes         []string
+	internalAddr   string
+	callbackAddr   string
 }
 
 func main() {
@@ -48,6 +50,9 @@ func serve() error {
 	}
 	client, err := kubernetes.NewForConfig(clusterConfig)
 	if err != nil {
+		return err
+	}
+	if err := initializeStateSecret(context.Background(), client.AppsV1().Deployments(cfg.namespace), client.CoreV1().Secrets(cfg.namespace), cfg.namespace, cfg.deploymentName, cfg.secretName); err != nil {
 		return err
 	}
 	service, err := broker.New(broker.Config{
@@ -82,6 +87,9 @@ func loadConfig() (runtimeConfig, error) {
 		return runtimeConfig{}, errors.New("invalid broker configuration")
 	}
 	if cfg.secretName, err = requiredEnv("TOKEN_SECRET_NAME"); err != nil || len(validation.IsDNS1123Subdomain(cfg.secretName)) != 0 {
+		return runtimeConfig{}, errors.New("invalid broker configuration")
+	}
+	if cfg.deploymentName, err = requiredEnv("BROKER_DEPLOYMENT_NAME"); err != nil || len(validation.IsDNS1123Subdomain(cfg.deploymentName)) != 0 {
 		return runtimeConfig{}, errors.New("invalid broker configuration")
 	}
 	clientIDPath, err := requiredEnv("GOOGLE_OAUTH_CLIENT_ID_FILE")
