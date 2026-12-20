@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
@@ -203,6 +204,174 @@ func TestInitializeStateSecretDoesNotCreateAfterSecretReadFailure(t *testing.T) 
 			t.Fatalf("Secret read failure triggered a write: %s", action.GetVerb())
 		}
 	}
+}
+
+func TestInitializeStateSecretCreateFailuresAreSafeAndDoNotWrite(t *testing.T) {
+	const secretValue = "secret-value-marker"
+	const tokenValue = "token-value-marker"
+	deployment := stateTestDeployment()
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "forbidden", err: apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "state", errors.New(secretValue+" "+tokenValue))},
+		{name: "general error", err: errors.New(secretValue + " " + tokenValue)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := fake.NewClientset(deployment)
+			createCalls := 0
+			client.PrependReactor("create", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+				createCalls++
+				return true, nil, test.err
+			})
+
+			err := initializeStateSecret(context.Background(), client.AppsV1().Deployments(deployment.Namespace), client.CoreV1().Secrets(deployment.Namespace), deployment.Namespace, deployment.Name, "state")
+			assertSafeStateSecretError(t, err, secretValue, tokenValue)
+			if createCalls != 1 {
+				t.Fatalf("Create was called %d times; want one failed attempt", createCalls)
+			}
+			assertStateSecretNotStored(t, client, deployment.Namespace, "state")
+		})
+	}
+}
+
+func TestInitializeStateSecretAlreadyExistsRereadFailureIsSafeAndDoesNotWrite(t *testing.T) {
+	const secretValue = "secret-value-marker"
+	const tokenValue = "token-value-marker"
+	deployment := stateTestDeployment()
+	client := fake.NewClientset(deployment)
+	secretGets := 0
+	client.PrependReactor("get", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		secretGets++
+		if secretGets == 1 {
+			return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, "state")
+		}
+		return true, nil, errors.New(secretValue + " " + tokenValue)
+	})
+	createCalls := 0
+	client.PrependReactor("create", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		createCalls++
+		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, "state")
+	})
+
+	err := initializeStateSecret(context.Background(), client.AppsV1().Deployments(deployment.Namespace), client.CoreV1().Secrets(deployment.Namespace), deployment.Namespace, deployment.Name, "state")
+	assertSafeStateSecretError(t, err, secretValue, tokenValue)
+	if secretGets != 2 || createCalls != 1 {
+		t.Fatalf("Secret API calls after create race: gets=%d creates=%d; want two gets and one create", secretGets, createCalls)
+	}
+	assertStateSecretNotStored(t, client, deployment.Namespace, "state")
+}
+
+func TestInitializeStateSecretAlreadyExistsRereadConflictIsSafeAndDoesNotWrite(t *testing.T) {
+	const secretValue = "secret-value-marker"
+	const tokenValue = "token-value-marker"
+	deployment := stateTestDeployment()
+	conflict := stateOwnedSecret(deployment)
+	conflict.OwnerReferences[0].UID = "different-deployment-uid"
+	conflict.Data = map[string][]byte{"secret": []byte(secretValue), "token": []byte(tokenValue)}
+	client := fake.NewClientset(deployment)
+	secretGets := 0
+	client.PrependReactor("get", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		secretGets++
+		if secretGets == 1 {
+			return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, conflict.Name)
+		}
+		return true, conflict, nil
+	})
+	createCalls := 0
+	client.PrependReactor("create", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		createCalls++
+		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, conflict.Name)
+	})
+
+	err := initializeStateSecret(context.Background(), client.AppsV1().Deployments(deployment.Namespace), client.CoreV1().Secrets(deployment.Namespace), deployment.Namespace, deployment.Name, conflict.Name)
+	assertSafeStateSecretError(t, err, secretValue, tokenValue)
+	if secretGets != 2 || createCalls != 1 {
+		t.Fatalf("Secret API calls after create race: gets=%d creates=%d; want two gets and one create", secretGets, createCalls)
+	}
+	assertStateSecretNotStored(t, client, deployment.Namespace, conflict.Name)
+}
+
+func TestInitializeStateSecretPropagatesContextTimeoutWithoutWriting(t *testing.T) {
+	const secretValue = "secret-value-marker"
+	const tokenValue = "token-value-marker"
+	deployment := stateTestDeployment()
+	client := fake.NewClientset(deployment)
+	secretClient := &stateSecretContextClient{getStarted: make(chan struct{})}
+	ctx, cancel := context.WithTimeoutCause(context.Background(), 25*time.Millisecond, errors.New(secretValue+" "+tokenValue))
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		result <- initializeStateSecret(ctx, client.AppsV1().Deployments(deployment.Namespace), secretClient, deployment.Namespace, deployment.Name, "state")
+	}()
+	<-secretClient.getStarted
+
+	err := <-result
+	assertSafeStateSecretError(t, err, secretValue, tokenValue)
+	if secretClient.contextErr != context.DeadlineExceeded {
+		t.Fatalf("Secret GET did not receive the call deadline: context error=%v", secretClient.contextErr)
+	}
+	if secretClient.createCalls != 0 {
+		t.Fatalf("Create was called %d times after the context deadline", secretClient.createCalls)
+	}
+}
+
+func assertSafeStateSecretError(t *testing.T, err error, sensitiveValues ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("state Secret failure was accepted")
+	}
+	for _, value := range sensitiveValues {
+		if strings.Contains(err.Error(), value) {
+			t.Fatal("state Secret error exposed a Secret value or token")
+		}
+	}
+}
+
+func assertStateSecretNotStored(t *testing.T, client *fake.Clientset, namespace, name string) {
+	t.Helper()
+	createAttempts := 0
+	for _, action := range client.Actions() {
+		if action.GetResource().Resource != "secrets" || action.GetVerb() == "get" {
+			continue
+		}
+		if action.GetVerb() != "create" {
+			t.Fatalf("failed initialization attempted a Secret write with verb %q", action.GetVerb())
+		}
+		createAttempts++
+	}
+	if createAttempts != 1 {
+		t.Fatalf("failed initialization made %d Secret create attempts; want one failed attempt", createAttempts)
+	}
+	if _, err := client.Tracker().Get(corev1.SchemeGroupVersion.WithResource("secrets"), namespace, name); !apierrors.IsNotFound(err) {
+		t.Fatalf("state Secret was persisted after a failed initialization: err=%v", err)
+	}
+}
+
+type stateSecretContextClient struct {
+	corev1client.SecretInterface
+	getStarted  chan struct{}
+	contextErr  error
+	createCalls int
+}
+
+func (c *stateSecretContextClient) Get(ctx context.Context, _ string, _ metav1.GetOptions) (*corev1.Secret, error) {
+	close(c.getStarted)
+	select {
+	case <-ctx.Done():
+		c.contextErr = ctx.Err()
+		return nil, context.Cause(ctx)
+	case <-time.After(time.Second):
+		c.contextErr = errors.New("context was not canceled")
+		return nil, c.contextErr
+	}
+}
+
+func (c *stateSecretContextClient) Create(context.Context, *corev1.Secret, metav1.CreateOptions) (*corev1.Secret, error) {
+	c.createCalls++
+	return nil, nil
 }
 
 func stateTestDeployment() *appsv1.Deployment {
