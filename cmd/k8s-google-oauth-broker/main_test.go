@@ -12,7 +12,7 @@ func TestLoadConfigUsesMountedCredentialsAndListenerDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.namespace != "example" || config.secretName != "state" || config.clientID != "client-id" || config.clientSecret != "client-secret" {
+	if config.namespace != "example" || config.secretName != "state" || config.deploymentName != "broker" || config.clientID != "client-id" || config.clientSecret != "client-secret" {
 		t.Fatal("configuration did not read the namespace, Secret name, or mounted client credentials")
 	}
 	if config.internalAddr != ":8792" || config.callbackAddr != ":8794" {
@@ -42,7 +42,7 @@ func setValidEnvironment(t *testing.T, redirectURI string) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"POD_NAMESPACE": "example", "TOKEN_SECRET_NAME": "state",
+		"POD_NAMESPACE": "example", "TOKEN_SECRET_NAME": "state", "BROKER_DEPLOYMENT_NAME": "broker",
 		"GOOGLE_OAUTH_CLIENT_ID_FILE": clientIDFile, "GOOGLE_OAUTH_CLIENT_SECRET_FILE": clientSecretFile,
 		"GOOGLE_OAUTH_REDIRECT_URI": redirectURI, "GOOGLE_OAUTH_SCOPES": "scope.one scope.two",
 		"INTERNAL_ADDR": "", "CALLBACK_ADDR": "",

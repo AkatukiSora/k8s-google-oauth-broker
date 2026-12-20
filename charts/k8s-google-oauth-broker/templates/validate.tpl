@@ -12,7 +12,7 @@
 {{- fail "googleOAuth.clientId and googleOAuth.clientSecret must be set together" -}}
 {{- end -}}
 {{- if eq .Values.tokenSecret.name "" -}}
-{{- fail "tokenSecret.name is required; create the runtime Secret outside this chart" -}}
+{{- fail "tokenSecret.name is required for broker startup" -}}
 {{- end -}}
 {{- if eq .Values.tokenSecret.name (include "k8s-google-oauth-broker.clientSecretName" .) -}}
 {{- fail "tokenSecret.name must be different from the client credential Secret name" -}}

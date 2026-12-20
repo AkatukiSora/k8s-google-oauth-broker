@@ -73,16 +73,10 @@ jobs:
             exit 1
           fi
           grep -Eiq 'schema|pathType' "$RUNNER_TEMP/invalid-path-type.log"
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            git worktree add --detach "$RUNNER_TEMP/chart-baseline" "origin/$GITHUB_BASE_REF"
-            helm template broker "$RUNNER_TEMP/chart-baseline/charts/k8s-google-oauth-broker" \
-              --namespace oauth-broker-example \
-              -f "$RUNNER_TEMP/chart-baseline/charts/k8s-google-oauth-broker/ci/existing-secret-values.yaml" \
-              > "$RUNNER_TEMP/chart-baseline.yaml"
-            sed '/^[[:space:]]*pathType:/d' "$RUNNER_TEMP/chart-baseline.yaml" > "$RUNNER_TEMP/chart-baseline-normalized.yaml"
-            sed '/^[[:space:]]*pathType:/d' "$RUNNER_TEMP/rendered/existing-secret-values.yaml" > "$RUNNER_TEMP/chart-current-normalized.yaml"
-            diff -u "$RUNNER_TEMP/chart-baseline-normalized.yaml" "$RUNNER_TEMP/chart-current-normalized.yaml"
-          fi
+          go run ./scripts/validate_chart_render.go --namespace oauth-broker-example \
+            "$RUNNER_TEMP/rendered/existing-secret-values.yaml" \
+            "$RUNNER_TEMP/rendered/direct-values.yaml" \
+            "$RUNNER_TEMP/rendered/cilium-values.yaml"
           kubeconform -summary -strict -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \

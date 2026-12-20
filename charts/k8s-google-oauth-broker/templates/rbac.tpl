@@ -9,7 +9,15 @@ rules:
     resources: ["secrets"]
     resourceNames:
       - {{ .Values.tokenSecret.name | quote }}
-    verbs: ["get", "update", "patch"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames:
+      - {{ include "k8s-google-oauth-broker.fullname" . | quote }}
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

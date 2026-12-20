@@ -53,7 +53,7 @@ googleOAuth:
     clientSecretKey: clientSecret
 
 tokenSecret:
-  # Create this empty Opaque Secret outside the chart before installing.
+  # Broker creates and owns this Secret at startup; do not manage it in chart manifests.
   name: ""
 
 redirectURI: https://oauth.example.test/oauth/callback
